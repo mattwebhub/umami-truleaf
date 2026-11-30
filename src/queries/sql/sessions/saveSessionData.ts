@@ -63,14 +63,27 @@ export async function relationalQuery({
     // the session unable to save properties ever again.
     const { id: _id, sessionId, dataKey, ...props } = data;
 
-    await client.sessionData.upsert({
-      where: {
-        sessionId_dataKey: { sessionId, dataKey },
-      },
-      update: props,
-      create: data,
-    });
+    const where = { sessionId_dataKey: { sessionId, dataKey } };
+
+    try {
+      await client.sessionData.upsert({ where, update: props, create: data });
+    } catch (error) {
+      // The upsert is a read followed by a write, so two first writes of the
+      // same key can both choose to insert. The loser finds the row the
+      // winner created and applies its value as a plain update.
+      if (!isUniqueViolation(error)) {
+        throw error;
+      }
+
+      await client.sessionData.update({ where, data: props });
+    }
   }
+}
+
+function isUniqueViolation(error: unknown) {
+  return (
+    typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'P2002'
+  );
 }
 
 async function clickhouseQuery({

@@ -5,6 +5,7 @@ import { saveSessionData } from './sessions/saveSessionData';
 
 const mocks = vi.hoisted(() => ({
   eventCreateMany: vi.fn(),
+  sessionUpdate: vi.fn(),
   sessionUpsert: vi.fn(),
 }));
 
@@ -33,6 +34,7 @@ vi.mock('@/lib/prisma', () => ({
         createMany: mocks.eventCreateMany,
       },
       sessionData: {
+        update: mocks.sessionUpdate,
         upsert: mocks.sessionUpsert,
       },
     },
@@ -100,6 +102,35 @@ test('session-data persistence never rewrites the row id of an existing property
     expect(args.update).not.toHaveProperty('dataKey');
     expect(args.create).toMatchObject({ id: 'generated-id', sessionId: 'session-1' });
   }
+});
+
+test('session-data persistence turns a lost insert race into an update', async () => {
+  mocks.sessionUpsert.mockRejectedValueOnce(Object.assign(new Error('unique'), { code: 'P2002' }));
+
+  await saveSessionData({
+    websiteId: 'website-1',
+    sessionId: 'session-1',
+    sessionData: { app_version: '1.0.90' },
+  });
+
+  expect(mocks.sessionUpdate).toHaveBeenCalledOnce();
+  expect(mocks.sessionUpdate.mock.calls[0][0].where).toEqual({
+    sessionId_dataKey: { sessionId: 'session-1', dataKey: 'app_version' },
+  });
+  expect(mocks.sessionUpdate.mock.calls[0][0].data).not.toHaveProperty('id');
+});
+
+test('session-data persistence still surfaces other database errors', async () => {
+  mocks.sessionUpsert.mockRejectedValueOnce(Object.assign(new Error('down'), { code: 'P1001' }));
+
+  await expect(
+    saveSessionData({
+      websiteId: 'website-1',
+      sessionId: 'session-1',
+      sessionData: { app_version: '1.0.90' },
+    }),
+  ).rejects.toThrow('down');
+  expect(mocks.sessionUpdate).not.toHaveBeenCalled();
 });
 
 test('generic persistence performs no write when only the reserved proof is supplied', async () => {

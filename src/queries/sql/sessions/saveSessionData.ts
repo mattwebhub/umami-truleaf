@@ -58,24 +58,18 @@ export async function relationalQuery({
   }));
 
   for (const data of flattenedData) {
-    const { sessionId, dataKey, ...props } = data;
+    // One row per (session, key). The row id is only ever assigned on insert:
+    // rewriting it on update collided as soon as two rows matched, which left
+    // the session unable to save properties ever again.
+    const { id: _id, sessionId, dataKey, ...props } = data;
 
-    const updateResult = await client.sessionData.updateMany({
+    await client.sessionData.upsert({
       where: {
-        sessionId,
-        dataKey,
+        sessionId_dataKey: { sessionId, dataKey },
       },
-      data: {
-        ...props,
-      },
+      update: props,
+      create: data,
     });
-
-    // If no record was updated, create a new one
-    if (updateResult.count === 0) {
-      await client.sessionData.create({
-        data,
-      });
-    }
   }
 }
 

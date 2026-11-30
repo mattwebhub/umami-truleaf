@@ -407,6 +407,7 @@ model SessionData {
   @@index([createdAt])
   @@index([websiteId])
   @@index([sessionId])
+  @@unique([sessionId, dataKey])
   @@index([sessionId, createdAt])
   @@index([websiteId, createdAt, dataKey])
   @@map("session_data")

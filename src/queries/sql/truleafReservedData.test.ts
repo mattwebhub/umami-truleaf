@@ -5,8 +5,7 @@ import { saveSessionData } from './sessions/saveSessionData';
 
 const mocks = vi.hoisted(() => ({
   eventCreateMany: vi.fn(),
-  sessionCreate: vi.fn(),
-  sessionUpdateMany: vi.fn(),
+  sessionUpsert: vi.fn(),
 }));
 
 vi.mock('@/lib/clickhouse', () => ({
@@ -34,8 +33,7 @@ vi.mock('@/lib/prisma', () => ({
         createMany: mocks.eventCreateMany,
       },
       sessionData: {
-        create: mocks.sessionCreate,
-        updateMany: mocks.sessionUpdateMany,
+        upsert: mocks.sessionUpsert,
       },
     },
   },
@@ -44,7 +42,7 @@ vi.mock('@/lib/prisma', () => ({
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.eventCreateMany.mockResolvedValue({ count: 1 });
-  mocks.sessionUpdateMany.mockResolvedValue({ count: 0 });
+  mocks.sessionUpsert.mockResolvedValue({});
 });
 
 test('event-data persistence strips the reserved proof even when called directly', async () => {
@@ -80,13 +78,28 @@ test('session-data persistence strips the reserved proof even when called direct
     },
   });
 
-  expect(mocks.sessionUpdateMany).toHaveBeenCalledOnce();
-  expect(mocks.sessionUpdateMany.mock.calls[0][0].where).toEqual({
-    sessionId: 'session-1',
-    dataKey: 'role',
+  expect(mocks.sessionUpsert).toHaveBeenCalledOnce();
+  expect(mocks.sessionUpsert.mock.calls[0][0].where).toEqual({
+    sessionId_dataKey: { sessionId: 'session-1', dataKey: 'role' },
   });
-  expect(mocks.sessionCreate).toHaveBeenCalledOnce();
-  expect(JSON.stringify(mocks.sessionCreate.mock.calls)).not.toContain(TRULEAF_IDENTITY_PROOF_KEY);
+  expect(JSON.stringify(mocks.sessionUpsert.mock.calls)).not.toContain(TRULEAF_IDENTITY_PROOF_KEY);
+});
+
+test('session-data persistence never rewrites the row id of an existing property', async () => {
+  await saveSessionData({
+    websiteId: 'website-1',
+    sessionId: 'session-1',
+    distinctId: 'account-1',
+    sessionData: { app_version: '1.0.90', locale: 'en' },
+  });
+
+  expect(mocks.sessionUpsert).toHaveBeenCalledTimes(2);
+  for (const [args] of mocks.sessionUpsert.mock.calls) {
+    expect(args.update).not.toHaveProperty('id');
+    expect(args.update).not.toHaveProperty('sessionId');
+    expect(args.update).not.toHaveProperty('dataKey');
+    expect(args.create).toMatchObject({ id: 'generated-id', sessionId: 'session-1' });
+  }
 });
 
 test('generic persistence performs no write when only the reserved proof is supplied', async () => {
@@ -106,6 +119,5 @@ test('generic persistence performs no write when only the reserved proof is supp
   });
 
   expect(mocks.eventCreateMany).not.toHaveBeenCalled();
-  expect(mocks.sessionUpdateMany).not.toHaveBeenCalled();
-  expect(mocks.sessionCreate).not.toHaveBeenCalled();
+  expect(mocks.sessionUpsert).not.toHaveBeenCalled();
 });
